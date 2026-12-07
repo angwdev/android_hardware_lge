@@ -217,9 +217,7 @@ Return<RequestStatus> BiometricsFingerprint::cancel() {
         return RequestStatus::SYS_UNKNOWN;
     }
 #ifdef LGE_EGISTEC_UDFPS
-    if (hbmFodEnabled) {
-        BiometricsFingerprint::onFingerUp();
-    }
+    BiometricsFingerprint::onFingerUp();
 #endif  // LGE_EGISTEC_UDFPS
     return ErrorFilter(mDevice->cancel(mDevice));
 }
@@ -325,9 +323,10 @@ void BiometricsFingerprint::notify(const fingerprint_msg_t* msg) {
     BiometricsFingerprint* thisPtr =
             static_cast<BiometricsFingerprint*>(BiometricsFingerprint::getInstance());
 #ifdef LGE_EGISTEC_UDFPS
-    if (msg->type == FINGERPRINT_ERROR ||
-            (msg->type == FINGERPRINT_TEMPLATE_ENROLLING &&
-             msg->data.enroll.samples_remaining == 0)) {
+    // End the scan only on terminal events. Acquired messages arrive while the
+    // finger is still down; stopping the scan and resetting touch there makes
+    // the sensor miss the finger.
+    if (msg->type == FINGERPRINT_ERROR || msg->type == FINGERPRINT_TEMPLATE_ENROLLING) {
         thisPtr->onFingerUp();
     }
 #endif
@@ -416,11 +415,6 @@ void BiometricsFingerprint::notify(const fingerprint_msg_t* msg) {
             }
             break;
     }
-#ifdef LGE_EGISTEC_UDFPS
-    if (thisPtr->hbmFodEnabled) {
-        thisPtr->onFingerUp();
-    }
-#endif  // LGE_EGISTEC_UDFPS
 }
 
 #ifdef LGE_EGISTEC_UDFPS
@@ -433,31 +427,30 @@ void BiometricsFingerprint::resetLgeTouchPanel(void) {
 }
 
 void BiometricsFingerprint::disableHighBrightFod() {
-    std::lock_guard<std::mutex> lock(mSetHbmFodMutex);
     uint32_t param = 0;
-
-    const bool wasEnabled = hbmFodEnabled;
-    hbmFodEnabled = false;
-    setFodHbm(false);
-
-    if (wasEnabled) {
-        mDevice->do_extra_api_in(FINGERPRINT_LGE_SCAN_STOP, &param);
+    {
+        std::lock_guard<std::mutex> lock(mSetHbmFodMutex);
+        setFodHbm(false);
+        if (!hbmFodEnabled) return;
+        hbmFodEnabled = false;
     }
 
-    setFodHbm(false);
+    // Not under the lock: SCAN_STOP may deliver notify() synchronously,
+    // which re-enters onFingerUp().
+    mDevice->do_extra_api_in(FINGERPRINT_LGE_SCAN_STOP, &param);
     resetLgeTouchPanel();
 }
 
 void BiometricsFingerprint::enableHighBrightFod() {
-    std::lock_guard<std::mutex> lock(mSetHbmFodMutex);
     uint32_t param = 0;
-    if (hbmFodEnabled) return;
-
+    {
+        std::lock_guard<std::mutex> lock(mSetHbmFodMutex);
+        if (hbmFodEnabled) return;
+        hbmFodEnabled = true;
+        // Light the spot before scanning so the sensor never captures a dark frame.
+        setFodHbm(true);
+    }
     mDevice->do_extra_api_in(FINGERPRINT_LGE_SCAN_START, &param);
-
-    setFodHbm(true);
-
-    hbmFodEnabled = true;
 }
 #endif  // LGE_EGISTEC_UDFPS
 

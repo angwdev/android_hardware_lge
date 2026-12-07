@@ -94,7 +94,7 @@ struct BiometricsFingerprint : public IBiometricsFingerprint {
     void resetLgeTouchPanel(void);
     void disableHighBrightFod();
     void enableHighBrightFod();
-    bool hbmFodEnabled;
+    bool hbmFodEnabled = false;
     std::string mHbmPath;
     std::mutex mSetHbmFodMutex;
 #endif
