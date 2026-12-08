@@ -462,7 +462,7 @@ void BiometricsFingerprint::disableHighBrightFod() {
         if (!hbmFodEnabled) setFodHbm(false);
     }
     // Debug knob: the touch IC re-inits for ~80 ms after every reset.
-    if (android::base::GetBoolProperty(kTouchResetProp, true)) resetLgeTouchPanel();
+    if (android::base::GetBoolProperty(kTouchResetProp, false)) resetLgeTouchPanel();
 }
 
 void BiometricsFingerprint::enableHighBrightFod() {
@@ -476,7 +476,7 @@ void BiometricsFingerprint::enableHighBrightFod() {
     }
     // Debug knob: give the panel time to reach LHBM brightness before the
     // first capture (the panel applies LHBM ~20 ms after the sysfs write).
-    int delayMs = android::base::GetIntProperty(kScanDelayProp, 0, 0, 500);
+    int delayMs = android::base::GetIntProperty(kScanDelayProp, 100, 0, 500);
     if (delayMs > 0) usleep(delayMs * 1000);
     std::string extra = android::base::GetProperty(kExtraCmdsProp, "");
     for (const auto& item : android::base::Split(extra, ",")) {
