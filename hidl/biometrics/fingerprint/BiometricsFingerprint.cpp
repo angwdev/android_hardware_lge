@@ -19,6 +19,7 @@
 #include <hardware/hw_auth_token.h>
 
 #include <android-base/file.h>
+#include <android-base/parseint.h>
 #include <android-base/properties.h>
 #include <android-base/strings.h>
 #include <hardware/hardware.h>
@@ -44,6 +45,11 @@ using ::android::base::StartsWith;
 #ifdef LGE_EGISTEC_UDFPS
 static constexpr const char* kScanDelayProp = "persist.vendor.fp.scan_delay_ms";
 static constexpr const char* kTouchResetProp = "persist.vendor.fp.touch_reset";
+// Debug: keep LHBM lit until after SCAN_STOP (the vendor lib grabs a finger-off frame then).
+static constexpr const char* kLhbmLateOffProp = "persist.vendor.fp.lhbm_late_off";
+static constexpr const char* kLhbmOffDelayProp = "persist.vendor.fp.lhbm_off_delay_ms";
+// Debug: extra vendor commands sent before SCAN_START, "cid:param[,cid:param...]" (cid >= 2).
+static constexpr const char* kExtraCmdsProp = "persist.vendor.fp.extra_cmds";
 #endif
 
 BiometricsFingerprint* BiometricsFingerprint::sInstance = nullptr;
@@ -434,16 +440,27 @@ void BiometricsFingerprint::resetLgeTouchPanel(void) {
 
 void BiometricsFingerprint::disableHighBrightFod() {
     uint32_t param = 0;
+    const bool lateOff = android::base::GetBoolProperty(kLhbmLateOffProp, false);
     {
         std::lock_guard<std::mutex> lock(mSetHbmFodMutex);
-        setFodHbm(false);
-        if (!hbmFodEnabled) return;
+        if (!lateOff) setFodHbm(false);
+        if (!hbmFodEnabled) {
+            if (lateOff) setFodHbm(false);
+            return;
+        }
         hbmFodEnabled = false;
     }
 
     // Not under the lock: SCAN_STOP may deliver notify() synchronously,
     // which re-enters onFingerUp().
     mDevice->do_extra_api_in(FINGERPRINT_LGE_SCAN_STOP, &param);
+    if (lateOff) {
+        int offDelayMs = android::base::GetIntProperty(kLhbmOffDelayProp, 150, 0, 1000);
+        if (offDelayMs > 0) usleep(offDelayMs * 1000);
+        ALOGD("SCAN_STOP, LHBM off after %d ms", offDelayMs);
+        std::lock_guard<std::mutex> lock(mSetHbmFodMutex);
+        if (!hbmFodEnabled) setFodHbm(false);
+    }
     // Debug knob: the touch IC re-inits for ~80 ms after every reset.
     if (android::base::GetBoolProperty(kTouchResetProp, true)) resetLgeTouchPanel();
 }
@@ -461,6 +478,18 @@ void BiometricsFingerprint::enableHighBrightFod() {
     // first capture (the panel applies LHBM ~20 ms after the sysfs write).
     int delayMs = android::base::GetIntProperty(kScanDelayProp, 0, 0, 500);
     if (delayMs > 0) usleep(delayMs * 1000);
+    std::string extra = android::base::GetProperty(kExtraCmdsProp, "");
+    for (const auto& item : android::base::Split(extra, ",")) {
+        auto kv = android::base::Split(item, ":");
+        int cid = 0;
+        uint32_t val = 0;
+        if (kv.size() != 2 || !android::base::ParseInt(kv[0], &cid, 2, 100) ||
+            !android::base::ParseUint(kv[1], &val)) {
+            continue;
+        }
+        int ret = mDevice->do_extra_api_in(static_cast<fingerprint_lge_extra_cmd_t>(cid), &val);
+        ALOGD("extra cmd %d:%u -> %d", cid, val, ret);
+    }
     ALOGD("SCAN_START (delay %d ms)", delayMs);
     mDevice->do_extra_api_in(FINGERPRINT_LGE_SCAN_START, &param);
 }
