@@ -19,6 +19,7 @@
 #include <hardware/hw_auth_token.h>
 
 #include <android-base/file.h>
+#include <android-base/properties.h>
 #include <android-base/strings.h>
 #include <hardware/hardware.h>
 #include "BiometricsFingerprint.h"
@@ -39,6 +40,11 @@ namespace implementation {
 static const uint16_t kVersion = HARDWARE_MODULE_API_VERSION(2, 1);
 
 using ::android::base::StartsWith;
+
+#ifdef LGE_EGISTEC_UDFPS
+static constexpr const char* kScanDelayProp = "persist.vendor.fp.scan_delay_ms";
+static constexpr const char* kTouchResetProp = "persist.vendor.fp.touch_reset";
+#endif
 
 BiometricsFingerprint* BiometricsFingerprint::sInstance = nullptr;
 
@@ -438,7 +444,8 @@ void BiometricsFingerprint::disableHighBrightFod() {
     // Not under the lock: SCAN_STOP may deliver notify() synchronously,
     // which re-enters onFingerUp().
     mDevice->do_extra_api_in(FINGERPRINT_LGE_SCAN_STOP, &param);
-    resetLgeTouchPanel();
+    // Debug knob: the touch IC re-inits for ~80 ms after every reset.
+    if (android::base::GetBoolProperty(kTouchResetProp, true)) resetLgeTouchPanel();
 }
 
 void BiometricsFingerprint::enableHighBrightFod() {
@@ -450,6 +457,11 @@ void BiometricsFingerprint::enableHighBrightFod() {
         // Light the spot before scanning so the sensor never captures a dark frame.
         setFodHbm(true);
     }
+    // Debug knob: give the panel time to reach LHBM brightness before the
+    // first capture (the panel applies LHBM ~20 ms after the sysfs write).
+    int delayMs = android::base::GetIntProperty(kScanDelayProp, 0, 0, 500);
+    if (delayMs > 0) usleep(delayMs * 1000);
+    ALOGD("SCAN_START (delay %d ms)", delayMs);
     mDevice->do_extra_api_in(FINGERPRINT_LGE_SCAN_START, &param);
 }
 #endif  // LGE_EGISTEC_UDFPS
