@@ -431,7 +431,9 @@ void BiometricsFingerprint::notify(const fingerprint_msg_t* msg) {
 
 #ifdef LGE_EGISTEC_UDFPS
 void BiometricsFingerprint::setFodHbm(bool status) {
-    android::base::WriteStringToFile(status ? "1" : "0", mHbmPath);
+    // Stock LG writes LGE_FP_LHBM_SM_ON/SM_OFF (11/10): unlike ON/OFF (1/0) the
+    // panel driver re-applies the fingerprint IRC setting on every press.
+    android::base::WriteStringToFile(status ? "11" : "10", mHbmPath);
 }
 
 void BiometricsFingerprint::resetLgeTouchPanel(void) {
@@ -440,7 +442,8 @@ void BiometricsFingerprint::resetLgeTouchPanel(void) {
 
 void BiometricsFingerprint::disableHighBrightFod() {
     uint32_t param = 0;
-    const bool lateOff = android::base::GetBoolProperty(kLhbmLateOffProp, false);
+    // Stock order: SCAN_STOP first, LHBM off right after.
+    const bool lateOff = android::base::GetBoolProperty(kLhbmLateOffProp, true);
     {
         std::lock_guard<std::mutex> lock(mSetHbmFodMutex);
         if (!lateOff) setFodHbm(false);
@@ -455,7 +458,7 @@ void BiometricsFingerprint::disableHighBrightFod() {
     // which re-enters onFingerUp().
     mDevice->do_extra_api_in(FINGERPRINT_LGE_SCAN_STOP, &param);
     if (lateOff) {
-        int offDelayMs = android::base::GetIntProperty(kLhbmOffDelayProp, 150, 0, 1000);
+        int offDelayMs = android::base::GetIntProperty(kLhbmOffDelayProp, 0, 0, 1000);
         if (offDelayMs > 0) usleep(offDelayMs * 1000);
         ALOGD("SCAN_STOP, LHBM off after %d ms", offDelayMs);
         std::lock_guard<std::mutex> lock(mSetHbmFodMutex);
@@ -476,7 +479,7 @@ void BiometricsFingerprint::enableHighBrightFod() {
     }
     // Debug knob: give the panel time to reach LHBM brightness before the
     // first capture (the panel applies LHBM ~20 ms after the sysfs write).
-    int delayMs = android::base::GetIntProperty(kScanDelayProp, 100, 0, 500);
+    int delayMs = android::base::GetIntProperty(kScanDelayProp, 50, 0, 500);
     if (delayMs > 0) usleep(delayMs * 1000);
     std::string extra = android::base::GetProperty(kExtraCmdsProp, "");
     for (const auto& item : android::base::Split(extra, ",")) {
